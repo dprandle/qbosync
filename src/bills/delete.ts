@@ -16,6 +16,8 @@ export type bill_delete_request = {
     bill_id: string;
     doc_number: string;
     subc_id: string;
+    // "Full Name <email>" of the Uber user asking, for the log
+    requested_by?: string;
 };
 
 // deleted:   the bill was deleted
@@ -58,6 +60,6 @@ export async function delete_bill(qbo: qbo_client, req: bill_delete_request): Pr
     }
 
     await qbo.delete("Bill", bill.Id, bill.SyncToken);
-    ilog(`[bills] Deleted ${get_bill_log_str(bill)}`);
+    ilog(`[bills] Deleted ${get_bill_log_str(bill)} for ${req.requested_by || "unknown user"}`);
     return { result: "deleted", message: `Deleted QuickBooks bill ${req.bill_id}` };
 }

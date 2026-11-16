@@ -135,6 +135,8 @@ A request that can't be processed at all (QBO not connected =503=, a failed look
 
 - *Vendor*: the subc's linked vendor from =qbo_object_map=; it must be active.
 - *Duplicates*: every bill from one payment shares =doc_number= (Uber's =make_qbo_bill_docnum=), so =doc_number= + vendor identifies a bill. Existing bills are looked up by =DocNumber= before anything is created, which makes a resend safe. Creates send =include=allowduplicatedocnum= because the shared doc number repeats across vendors.
+- *One at a time*: creates and deletes go through one in-process queue (=bills/lock.ts=), so two requests for the same payment can't both pass the existing bill check and both create.
+- *Who*: requests carry =requested_by= (the Uber user, "Full Name <email>"), which is logged; Uber also puts the user's name in each bill's =PrivateNote=.
 - *Writes*: QBO =/batch=, 30 bills per call, each with a fresh =requestid=. One bill's fault is that bill's =error=; a failed batch marks its bills =QBO_ERROR= (a resend finds any that were created anyway).
 - *Accounts*: one =AccountBasedExpenseLineDetail= line on =QBO_BILL_EXPENSE_ACCOUNT_ID= (required); =QBO_BILL_AP_ACCOUNT_ID= is optional.
 
