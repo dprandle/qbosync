@@ -24,6 +24,35 @@ const TRANSIENT_FAULT_CODES = new Set(["5010"]);
 // property", the same generic code a malformed write gets. So read() doesn't trust the
 // code at all and confirms a missing entity with a query.
 
+// QBO caps a batch request at 30 operations.
+export const BATCH_MAX_ITEMS = 30;
+
+// One operation in a batch request: bId is ours and comes back on its response, and the
+// entity body goes under its entity name (e.g. { bId, operation: "create", Bill: {...} }).
+export type qbo_batch_item_request = {
+    bId: string;
+    operation: "create" | "update" | "delete";
+    [entity: string]: unknown;
+};
+
+export type qbo_fault = {
+    type?: string;
+    Error?: { Message?: string; Detail?: string; code?: string }[];
+};
+
+// One operation's result: the entity under its name on success, or Fault.
+export type qbo_batch_item_response = {
+    bId: string;
+    Fault?: qbo_fault;
+    [entity: string]: unknown;
+};
+
+export function fault_str(fault: qbo_fault): string {
+    const errs = fault.Error ?? [];
+    const detail = errs.map((e) => `${e.code}: ${e.Message ?? ""} - ${e.Detail ?? ""}`).join("; ");
+    return `${fault.type ?? "Fault"}: ${detail || "no detail"}`;
+}
+
 // Fields every QBO entity carries.
 export type qbo_entity = {
     Id: string;
@@ -155,6 +184,31 @@ export class qbo_client {
             { ...body, Id: id, SyncToken: sync_token, sparse: true }
         );
         return res[entity] as T;
+    }
+
+    // Deletes a transaction entity (Bill, Purchase, ...). QBO refuses it when sync_token is
+    // stale, so a delete never goes through on an entity that changed since it was read.
+    async delete(entity: string, id: string, sync_token: string): Promise<void> {
+        await qbo_request(
+            "POST",
+            `/${entity.toLowerCase()}`,
+            { operation: "delete" },
+            { Id: id, SyncToken: sync_token }
+        );
+    }
+
+    // One QBO batch call (up to BATCH_MAX_ITEMS operations). Each item's result comes back
+    // under its bId - the entity on success, or a Fault that is that item's alone. A thrown
+    // qbo_api_error means the batch as a whole failed and none of it can be trusted to have
+    // run (or not run). `params` adds query parameters (e.g. include=allowduplicatedocnum),
+    // and requestid lets QBO drop a resend of the same batch.
+    async batch(
+        items: qbo_batch_item_request[],
+        params: Record<string, string> = {}
+    ): Promise<qbo_batch_item_response[]> {
+        if (items.length > BATCH_MAX_ITEMS) throw new Error(`QBO batch of ${items.length} exceeds ${BATCH_MAX_ITEMS}`);
+        const res = await qbo_request("POST", "/batch", params, { BatchItemRequest: items });
+        return (res.BatchItemResponse ?? []) as qbo_batch_item_response[];
     }
 
     // One query page. `where` is raw QBO query syntax (quote strings with q_str).

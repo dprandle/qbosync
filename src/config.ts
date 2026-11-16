@@ -46,6 +46,12 @@ export const config = {
     // Base tick of the single sequential loop that runs every feature's sync pass.
     sync_interval_ms: optional_int("SYNC_INTERVAL_MS", 60000),
 
+    // Bills created for Uber (see bills/). Every bill gets one expense line on this
+    // account; the bill is credited to this AP account, or the company's only AP account
+    // when empty. Bill creation is refused until the expense account is set.
+    qbo_bill_expense_account_id: process.env["QBO_BILL_EXPENSE_ACCOUNT_ID"] ?? "",
+    qbo_bill_ap_account_id: process.env["QBO_BILL_AP_ACCOUNT_ID"] ?? "",
+
     // Loopback-only API server that zetrick-api forwards /quickbooks/* to.
     api_server_port: optional_int("API_SERVER_PORT", 3002),
 
