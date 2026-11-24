@@ -8,10 +8,10 @@ import {
     cleanup_due,
     save_cleanup_state,
 } from "./sync_state";
-import { qbo_client } from "./qbo/client";
 import { start_api_server } from "./api_server";
 import { update_vendors_from_subcs } from "./vendors/sync";
 import { run_vendor_cleanup } from "./vendors/cleanup";
+import { update_bill_statuses, run_bill_reconcile } from "./bills/status_sync";
 
 const do_reset = process.argv.includes("--reset");
 
@@ -26,8 +26,8 @@ type feature = {
     name: string;
     ready: () => boolean;
     not_ready_msg: string;
-    sync: (qbo: qbo_client) => Promise<void>;
-    cleanup?: (qbo: qbo_client) => Promise<void>;
+    sync: () => Promise<void>;
+    cleanup?: () => Promise<void>;
 };
 
 let vendors_bootstrapped = false;
@@ -44,12 +44,19 @@ const FEATURES: feature[] = [
         sync: update_vendors_from_subcs,
         cleanup: run_vendor_cleanup,
     },
+    {
+        name: "bills",
+        ready: () => true,
+        not_ready_msg: "",
+        sync: update_bill_statuses,
+        cleanup: run_bill_reconcile,
+    },
 ];
 
 // One sequential loop, as in qbtsync: each ready feature's pass, then cleanups when
 // their window opens. Serializing everything means cleanup never races a create over
 // the mapping table, and all features share the one QBO rate limiter in order.
-async function run_sync_loop(qbo: qbo_client): Promise<void> {
+async function run_sync_loop(): Promise<void> {
     ilog(`[sync] Starting sync loop (tick: ${config.sync_interval_ms}ms)`);
     const was_ready = new Map<string, boolean>();
     while (true) {
@@ -65,7 +72,7 @@ async function run_sync_loop(qbo: qbo_client): Promise<void> {
 
         for (const f of ready) {
             try {
-                await f.sync(qbo);
+                await f.sync();
             } catch (err) {
                 elog(`[${f.name}] Pass error:`, err);
             }
@@ -78,7 +85,7 @@ async function run_sync_loop(qbo: qbo_client): Promise<void> {
             for (const f of ready) {
                 if (!f.cleanup) continue;
                 try {
-                    await f.cleanup(qbo);
+                    await f.cleanup();
                 } catch (err) {
                     ok = false;
                     elog(`[${f.name}] Cleanup error:`, err);
@@ -102,7 +109,6 @@ async function main(): Promise<void> {
         `[startup] QBO_ENV=${config.qbo_env}${config.qbo_expected_realm_id ? ` realm ${config.qbo_expected_realm_id}` : ""}`
     );
     await mongo.connect();
-    await mongo.ensure_indexes();
 
     try {
         const app = await start_api_server();
@@ -131,7 +137,7 @@ async function main(): Promise<void> {
             process.on(sig, () => void shutdown(sig));
         }
 
-        await run_sync_loop(new qbo_client());
+        await run_sync_loop();
     } finally {
         await mongo.disconnect();
     }

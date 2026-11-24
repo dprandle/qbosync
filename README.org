@@ -18,7 +18,7 @@ The sync side is modeled on [[https://github.com/dprandle/qbtsync][qbtsync]]: on
 | =src/index.ts=          | Startup, the =FEATURES= list and the sequential sync loop                         |
 | =src/api_server.ts=     | Loopback Fastify server; each feature registers its routes under a prefix         |
 | =src/qbo/auth.ts=       | OAuth flow, token file, refresh (the only refresher)                              |
-| =src/qbo/client.ts=     | Generic QBO client (=read=, =create=, =sparse_update=, =query=), error classification |
+| =src/qbo/client.ts=     | Generic QBO calls (=qbo_read=, =qbo_create=, =qbo_sparse_update=, =qbo_query=, ...), error classification |
 | =src/qbo/rate_limiter.ts= | One sliding-window limiter shared by every feature                              |
 | =src/qbo/object_map.ts= | =qbo_object_map= mapping documents                                                |
 | =src/qbo/oauth_routes.ts= | =/oauth/*= routes zetrick-api forwards to                                       |
@@ -28,7 +28,7 @@ The sync side is modeled on [[https://github.com/dprandle/qbtsync][qbtsync]]: on
 
 *** Adding a feature
 
-- QBO calls: put entity helpers in =src/<feature>/<entity>_api.ts= on top of =qbo_client= (see =vendors/vendor_api.ts=), so they share the token, limiter and transient/permanent error handling.
+- QBO calls: put entity helpers in =src/<feature>/<entity>_api.ts= on top of the =qbo_*= functions in =src/qbo/client.ts= (see =vendors/vendor_api.ts=), so they share the token, limiter and transient/permanent error handling.
 - Request/response endpoints: a Fastify plugin registered in =api_server.ts= under its own prefix, plus a forwarding route in zetrick-api (which does the caller auth).
 - Background work: add an entry to =FEATURES= in =index.ts= (=ready=, =sync=, optional =cleanup=), with its state under its own key in =sync_state.ts=.
 - Mappings: add the entity to =qbo_object_type= and reuse =qbo_object_map=.
@@ -142,6 +142,17 @@ A request that can't be processed at all (QBO not connected =503=, a failed look
 
 Bills aren't stored in =qbo_object_map=: Uber keeps the bill id on its payroll records.
 
+*** Status
+
+Uber keeps each bill on its subc payroll records (=payroll_record/Active-subc= and =payroll_record/Completed-subc=) as =qbb: { status, id, last_pulled }=, copied onto every active record of the subc in the payment. The bills pass (=bills/status_sync.ts=) keeps =qbb.status= current after the bill is created, writing straight to those records; Uber sees the writes through its change streams.
+
+- *Each tick*: QBO's change data capture (=GET /cdc?entities=Bill=) returns the bills created, changed or deleted since =bills.last_synced= in the state file, less a five minute overlap. For each one that a payroll record carries, the status is worked out from the bill (balance 0 is paid; a linked payment or a balance below the total is partially paid; otherwise created) and written only where it differs. A bill deleted in QuickBooks is taken off its records (=status= 0, =id= empty), the same as Uber's own delete.
+- *Echoes*: bills Uber creates and deletes through us come back in the change feed too. Nothing is written for them, because the records already say the same thing or don't carry the bill id.
+- *Identity*: a status is only applied when the bill's =DocNumber= is the one derived from the record's payment and its vendor is the subc's linked vendor. Bill ids are only unique within a QBO company, so this keeps a record from another company's data from taking some other bill's status.
+- *Cursor*: moves to the start time of a pass only once that pass has finished, so a failed pass is repeated. A pass that fails =CURSOR_FLOOR_ALERT_PASSES= times in a row sends the same floored cursor email as the vendor cursors (cursor name =bills=, with the error), repeated every =CURSOR_FLOOR_REALERT_HOURS= until a pass succeeds.
+- *Reconcile*: in the cleanup window, and instead of the delta whenever there is no cursor or it is over 29 days old (the change feed only goes back 30), every bill Uber still shows as owed is read from QBO by id and its status corrected; one QBO doesn't return is treated as deleted. This also repairs a status that an Uber client put back by saving a stale copy of a record.
+- *Writes*: every write also sets the record's =last_update= (by =qbosync=), since Uber's cache only pulls records whose =last_update= moved. The =qbb.id= lookups rely on the =qbb_id= index that Uber's =mongo/mongosh_scripts/collection_meta.js= declares on both collections.
+
 *** Deleting
 
 =POST /bills/delete= (zetrick-api =POST /quickbooks/bills/delete=) with ={ bill_id, doc_number, subc_id }= deletes one bill, only while nothing is paid on it. Uber offers it for bills it last saw as unpaid, but the check that counts is here, against the live bill: no linked =BillPayment*= and =Balance= equal to =TotalAmt=. The bill's =DocNumber= and vendor must also match the request's doc number and the subc's linked vendor, so a wrong id can't delete another bill. The delete sends the =SyncToken= that was read, so a payment applied in between makes QBO refuse it.
@@ -160,7 +171,7 @@ The answer is =200= with ={ result, message }=, where =result= is =deleted=, =no
 | =synced_hash=  | HMAC of the last pushed payload; empty = never pushed  |
 | =qbo_modified= | =MetaData.LastUpdatedTime= after our last write        |
 
-Plus the standard UberMail envelope. Unique indexes on ={type, qbo_id}= and ={type, our_id}= are created on startup.
+Plus the standard UberMail envelope. The unique indexes on ={type, qbo_id}= and ={type, our_id}= come from Uber's =mongo/mongosh_scripts/collection_meta.js=, like every other index in the database - qbosync creates none.
 
 *** =sync_state.json=
 

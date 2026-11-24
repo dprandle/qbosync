@@ -1,5 +1,5 @@
 import mongo from "../db";
-import { qbo_client } from "../qbo/client";
+import { qbo_delete } from "../qbo/client";
 import { get_bill, bill_has_payment, get_bill_log_str } from "./bill_api";
 
 // Deletes one bill Uber created (zetrick-api's POST /quickbooks/bills/delete), but only
@@ -31,8 +31,8 @@ export type bill_delete_result = {
     balance?: number;
 };
 
-export async function delete_bill(qbo: qbo_client, req: bill_delete_request): Promise<bill_delete_result> {
-    const bill = await get_bill(qbo, req.bill_id);
+export async function delete_bill(req: bill_delete_request): Promise<bill_delete_result> {
+    const bill = await get_bill(req.bill_id);
     if (!bill) {
         ilog(`[bills] Delete of bill ${req.bill_id}: not found`);
         return { result: "not_found", message: `QuickBooks bill ${req.bill_id} does not exist` };
@@ -59,7 +59,7 @@ export async function delete_bill(qbo: qbo_client, req: bill_delete_request): Pr
         };
     }
 
-    await qbo.delete("Bill", bill.Id, bill.SyncToken);
+    await qbo_delete("Bill", bill.Id, bill.SyncToken);
     ilog(`[bills] Deleted ${get_bill_log_str(bill)} for ${req.requested_by || "unknown user"}`);
     return { result: "deleted", message: `Deleted QuickBooks bill ${req.bill_id}` };
 }

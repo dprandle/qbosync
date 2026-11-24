@@ -1,6 +1,6 @@
 import "../global_setup";
 import { config } from "../config";
-import { qbo_client, type qbo_entity } from "../qbo/client";
+import { qbo_query_all, type qbo_entity } from "../qbo/client";
 
 // npm run list_accounts: prints the accounts a bill can use, with the Ids that go in
 // QBO_BILL_EXPENSE_ACCOUNT_ID (an Expense / Cost of Goods Sold / Other Expense account) and
@@ -20,8 +20,7 @@ const BILL_ACCOUNT_TYPES = ["Expense", "Cost of Goods Sold", "Other Expense", "A
 
 async function main(): Promise<void> {
     ilog(`[accounts] QBO_ENV=${config.qbo_env}`);
-    const qbo = new qbo_client();
-    const accounts = await qbo.query_all<qbo_account>(
+    const accounts = await qbo_query_all<qbo_account>(
         "Account",
         `AccountType in (${BILL_ACCOUNT_TYPES.map((t) => `'${t}'`).join(", ")})`
     );

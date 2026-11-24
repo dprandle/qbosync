@@ -3,7 +3,6 @@ import mongo from "../db";
 import { config } from "../config";
 import { ensure_state_file_writable, get_sync_state, save_vendor_state } from "../sync_state";
 import { create_qbo_object_map_item, type qbo_object_map } from "../qbo/object_map";
-import { qbo_client } from "../qbo/client";
 import { fetch_all_vendors, get_vendor_log_str, type qbo_vendor } from "./vendor_api";
 import { is_active } from "../uobj_common";
 import { type subc_doc, get_owner_hres_id, get_subc_log_str, resolve_subc } from "./subc";
@@ -88,11 +87,9 @@ async function main(): Promise<void> {
 
     await mongo.connect();
     try {
-        await mongo.ensure_indexes();
-        const qbo = new qbo_client();
         const map_col = mongo.get_qbo_map_objects();
 
-        const vendors = await fetch_all_vendors(qbo);
+        const vendors = await fetch_all_vendors();
         const subcs = await mongo.get_subcs().find({}).toArray();
         const owners = await load_owners(subcs);
         ilog(`[bootstrap] ${vendors.length} QBO vendor(s), ${subcs.length} subcontractor(s)`);

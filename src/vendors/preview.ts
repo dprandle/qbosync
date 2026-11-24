@@ -1,7 +1,7 @@
 import "../global_setup";
 import mongo from "../db";
 import { get_sync_state } from "../sync_state";
-import { qbo_client } from "../qbo/client";
+import { qbo_query_all } from "../qbo/client";
 import { type qbo_vendor, type qbo_vendor_write, fetch_all_vendors } from "./vendor_api";
 import {
     type subc_doc,
@@ -66,12 +66,12 @@ function holder_label(kind: string, e: named_entity): string {
 
 // Returns what it could read, plus a note for anything it couldn't, since a missing list
 // means collisions with those entities went unchecked.
-async function load_name_holders(qbo: qbo_client): Promise<{ holders: name_holder[]; problems: string[] }> {
+async function load_name_holders(): Promise<{ holders: name_holder[]; problems: string[] }> {
     const holders: name_holder[] = [];
     const problems: string[] = [];
     const describe = (err: unknown) => (err instanceof Error ? err.message : String(err));
     try {
-        for (const v of await fetch_all_vendors(qbo)) {
+        for (const v of await fetch_all_vendors()) {
             holders.push({ name: v.DisplayName, label: holder_label("vendor", v), vendor: v });
         }
     } catch (err) {
@@ -82,7 +82,7 @@ async function load_name_holders(qbo: qbo_client): Promise<{ holders: name_holde
         ["Employee", "employee"],
     ]) {
         try {
-            for (const e of await qbo.query_all<named_entity>(entity, "Active in (true, false)")) {
+            for (const e of await qbo_query_all<named_entity>(entity, "Active in (true, false)")) {
                 if (e.DisplayName) holders.push({ name: e.DisplayName, label: holder_label(kind, e), vendor: null });
             }
         } catch (err) {
@@ -269,7 +269,7 @@ async function main(): Promise<void> {
             };
         });
 
-        const { holders, problems } = await load_name_holders(new qbo_client());
+        const { holders, problems } = await load_name_holders();
         find_collisions(rows, holders, sources, state.bootstrap_complete);
 
         if (as_json) console.log(JSON.stringify({ collision_check_problems: problems, rows }, null, 2));

@@ -1,7 +1,6 @@
 import "../global_setup";
 import mongo from "../db";
 import { config } from "../config";
-import { qbo_client } from "../qbo/client";
 import { make_ci_now } from "../uobj_common";
 import { type qbo_vendor, find_vendor_by_display_name, update_vendor, get_vendor_log_str } from "./vendor_api";
 import {
@@ -36,8 +35,8 @@ function same_name(a: string, b: string): boolean {
     return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-async function find_exact(qbo: qbo_client, name: string): Promise<qbo_vendor | null> {
-    const v = await find_vendor_by_display_name(qbo, name);
+async function find_exact(name: string): Promise<qbo_vendor | null> {
+    const v = await find_vendor_by_display_name(name);
     return v && v.DisplayName === name ? v : null;
 }
 
@@ -52,13 +51,12 @@ async function main(): Promise<void> {
 
     await mongo.connect();
     try {
-        const qbo = new qbo_client();
         const map_col = mongo.get_qbo_map_objects();
 
-        const correct = await find_exact(qbo, correct_name);
+        const correct = await find_exact(correct_name);
         if (!correct) throw new Error(`No QBO vendor has the display name "${correct_name}"`);
         // The suffixed name is for a re-run after step 2 already went through.
-        const wrong = (await find_exact(qbo, wrong_name)) ?? (await find_exact(qbo, wrong_name + DELETED_SUFFIX));
+        const wrong = (await find_exact(wrong_name)) ?? (await find_exact(wrong_name + DELETED_SUFFIX));
         if (!wrong) throw new Error(`No QBO vendor has the display name "${wrong_name}"`);
 
         const [wrong_map, correct_map] = await Promise.all([
@@ -135,11 +133,11 @@ async function main(): Promise<void> {
         // names are unique across inactive vendors too. Rename it if deactivating didn't.
         let old = wrong;
         if (old.Active) {
-            old = await update_vendor(qbo, old.Id, old.SyncToken, { Active: false });
+            old = await update_vendor(old.Id, old.SyncToken, { Active: false });
             ilog(`[relink] Deactivated ${get_vendor_log_str(old)}`);
         }
         if (same_name(old.DisplayName, payload.DisplayName ?? "")) {
-            old = await update_vendor(qbo, old.Id, old.SyncToken, { DisplayName: old.DisplayName + DELETED_SUFFIX });
+            old = await update_vendor(old.Id, old.SyncToken, { DisplayName: old.DisplayName + DELETED_SUFFIX });
             ilog(`[relink] Renamed it to free the name: ${get_vendor_log_str(old)}`);
         }
 
@@ -148,7 +146,7 @@ async function main(): Promise<void> {
             ilog("[relink] Done. Push skipped (see above).");
             return;
         }
-        const updated = await update_vendor(qbo, correct.Id, correct.SyncToken, payload);
+        const updated = await update_vendor(correct.Id, correct.SyncToken, payload);
         await map_col.updateOne(
             { _id: mapping._id },
             {

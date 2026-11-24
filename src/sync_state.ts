@@ -14,6 +14,12 @@ export type vendor_sync_state = {
     failures: Record<string, vendor_failure>; // permanent failures, keyed by subc _id
 };
 
+export type bill_sync_state = {
+    // Start time of the last bill status pass that completed. Bill changes are pulled
+    // from QBO since this.
+    last_synced: Date | null;
+};
+
 export type cleanup_state = {
     last_run: Date | null; // wall-clock time the last cleanup pass completed
 };
@@ -42,6 +48,7 @@ export type vendor_failure = {
 
 export type sync_state = {
     vendors: vendor_sync_state;
+    bills: bill_sync_state;
     cleanup: cleanup_state;
     floor_alerts: Record<string, cursor_floor_state>;
 };
@@ -52,6 +59,9 @@ const default_state: sync_state = {
         subc_last_synced: null,
         hres_last_synced: null,
         failures: {},
+    },
+    bills: {
+        last_synced: null,
     },
     cleanup: {
         last_run: null,
@@ -103,6 +113,9 @@ function parse_dates(state: any): sync_state {
             hres_last_synced: opt_date(state.vendors?.hres_last_synced),
             failures: parse_failures(state.vendors?.failures),
         },
+        bills: {
+            last_synced: opt_date(state.bills?.last_synced),
+        },
         cleanup: {
             last_run: opt_date(state.cleanup?.last_run),
         },
@@ -153,6 +166,12 @@ function write_state(state: sync_state): void {
 export function save_vendor_state(update: Partial<vendor_sync_state>): void {
     const state = get_sync_state();
     state.vendors = { ...state.vendors, ...update };
+    write_state(state);
+}
+
+export function save_bill_state(update: Partial<bill_sync_state>): void {
+    const state = get_sync_state();
+    state.bills = { ...state.bills, ...update };
     write_state(state);
 }
 

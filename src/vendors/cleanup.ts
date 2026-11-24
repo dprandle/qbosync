@@ -1,5 +1,4 @@
 import mongo from "../db";
-import { qbo_client } from "../qbo/client";
 import { fetch_vendors_by_ids, update_vendor, get_vendor_log_str } from "./vendor_api";
 import { get_sync_state } from "../sync_state";
 import { clear_vendor_failure } from "./failures";
@@ -18,7 +17,7 @@ import { get_subc_log_str, get_subc_owner } from "./subc";
 
 const CHUNK = 100;
 
-async function cleanup_mappings(qbo: qbo_client): Promise<void> {
+async function cleanup_mappings(): Promise<void> {
     const map_col = mongo.get_qbo_map_objects();
     const maps = await map_col.find({ type: "vendor" }).toArray();
     let removed = 0;
@@ -28,10 +27,7 @@ async function cleanup_mappings(qbo: qbo_client): Promise<void> {
         const batch = maps.slice(i, i + CHUNK);
         try {
             const [vendors, subcs] = await Promise.all([
-                fetch_vendors_by_ids(
-                    qbo,
-                    batch.map((m) => m.qbo_id)
-                ),
+                fetch_vendors_by_ids(batch.map((m) => m.qbo_id)),
                 mongo
                     .get_subcs()
                     .find({ _id: { $in: batch.map((m) => m.our_id) } }, { projection: { _id: 1 } })
@@ -46,7 +42,7 @@ async function cleanup_mappings(qbo: qbo_client): Promise<void> {
                 if (vendor && subc_present) continue;
                 try {
                     if (vendor && vendor.Active) {
-                        await update_vendor(qbo, vendor.Id, vendor.SyncToken, { Active: false });
+                        await update_vendor(vendor.Id, vendor.SyncToken, { Active: false });
                         ilog(`[cleanup] Deactivated ${get_vendor_log_str(vendor)} - subc ${m.our_id} was deleted`);
                         deactivated++;
                     }
@@ -66,7 +62,7 @@ async function cleanup_mappings(qbo: qbo_client): Promise<void> {
     ilog(`[cleanup] Scanned ${maps.length} mapping(s): removed ${removed}, deactivated ${deactivated} vendor(s)`);
 }
 
-async function retry_failures(qbo: qbo_client): Promise<void> {
+async function retry_failures(): Promise<void> {
     const ids = Object.keys(get_sync_state().vendors.failures);
     if (ids.length === 0) return;
     ilog(`[cleanup] Retrying ${ids.length} recorded vendor failure(s)`);
@@ -78,7 +74,7 @@ async function retry_failures(qbo: qbo_client): Promise<void> {
     const found = new Set(subcs.map((s) => s._id));
     for (const id of ids) if (!found.has(id)) clear_vendor_failure(id);
 
-    const ctx = { qbo, owners: await load_owners(subcs), mappings: await load_mappings(ids) };
+    const ctx = { owners: await load_owners(subcs), mappings: await load_mappings(ids) };
     for (const sc of subcs) {
         try {
             await process_subc(sc, ctx, false);
@@ -88,9 +84,9 @@ async function retry_failures(qbo: qbo_client): Promise<void> {
     }
 }
 
-export async function run_vendor_cleanup(qbo: qbo_client): Promise<void> {
+export async function run_vendor_cleanup(): Promise<void> {
     ilog("[cleanup] Starting qbo object map cleanup");
-    await cleanup_mappings(qbo);
-    await retry_failures(qbo);
+    await cleanup_mappings();
+    await retry_failures();
     ilog("[cleanup] Finished");
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import mongo from "../db";
 import { config } from "../config";
-import { qbo_client, BATCH_MAX_ITEMS, fault_str, type qbo_batch_item_request } from "../qbo/client";
+import { qbo_batch, BATCH_MAX_ITEMS, fault_str, type qbo_batch_item_request } from "../qbo/client";
 import { fetch_vendors_by_ids, type qbo_vendor } from "../vendors/vendor_api";
 import { fetch_bills_by_doc_numbers, get_bill_log_str, type qbo_bill, type qbo_bill_write } from "./bill_api";
 
@@ -106,15 +106,12 @@ function build_bill(item: bill_create_item, vendor: qbo_vendor): qbo_bill_write 
 
 // The QBO vendor linked to each subc (by subc id), active or not. A subc with no mapping,
 // or whose mapped vendor no longer exists, is left out.
-async function load_vendors(qbo: qbo_client, subc_ids: string[]): Promise<Map<string, qbo_vendor>> {
+async function load_vendors(subc_ids: string[]): Promise<Map<string, qbo_vendor>> {
     const maps = await mongo
         .get_qbo_map_objects()
         .find({ type: "vendor", our_id: { $in: subc_ids } })
         .toArray();
-    const vendors = await fetch_vendors_by_ids(
-        qbo,
-        maps.map((m) => m.qbo_id)
-    );
+    const vendors = await fetch_vendors_by_ids(maps.map((m) => m.qbo_id));
     const by_id = new Map(vendors.map((v) => [v.Id, v]));
     const out = new Map<string, qbo_vendor>();
     for (const m of maps) {
@@ -124,7 +121,7 @@ async function load_vendors(qbo: qbo_client, subc_ids: string[]): Promise<Map<st
     return out;
 }
 
-export async function create_bills(qbo: qbo_client, items: bill_create_item[]): Promise<bill_create_result[]> {
+export async function create_bills(items: bill_create_item[]): Promise<bill_create_result[]> {
     if (!config.qbo_bill_expense_account_id) {
         throw new bill_config_error("QBO_BILL_EXPENSE_ACCOUNT_ID is not set in qbosync - bills cannot be created");
     }
@@ -150,8 +147,7 @@ export async function create_bills(qbo: qbo_client, items: bill_create_item[]): 
     }
 
     // Vendors
-    const vendors =
-        pending.length > 0 ? await load_vendors(qbo, [...new Set(pending.map((i) => i.subc_id))]) : new Map();
+    const vendors = pending.length > 0 ? await load_vendors([...new Set(pending.map((i) => i.subc_id))]) : new Map();
     const with_vendor: { item: bill_create_item; vendor: qbo_vendor }[] = [];
     for (const item of pending) {
         const vendor = vendors.get(item.subc_id);
@@ -165,7 +161,7 @@ export async function create_bills(qbo: qbo_client, items: bill_create_item[]): 
     const existing = new Map<string, qbo_bill>();
     const doc_numbers = [...new Set(with_vendor.map((w) => w.item.doc_number))];
     if (doc_numbers.length > 0) {
-        for (const b of await fetch_bills_by_doc_numbers(qbo, doc_numbers)) {
+        for (const b of await fetch_bills_by_doc_numbers(doc_numbers)) {
             if (b.DocNumber && b.VendorRef?.value) existing.set(bill_key(b.DocNumber, b.VendorRef.value), b);
         }
     }
@@ -196,7 +192,7 @@ export async function create_bills(qbo: qbo_client, items: bill_create_item[]): 
             Bill: build_bill(w.item, w.vendor),
         }));
         try {
-            const resps = await qbo.batch(reqs, { requestid: randomUUID(), include: "allowduplicatedocnum" });
+            const resps = await qbo_batch(reqs, { requestid: randomUUID(), include: "allowduplicatedocnum" });
             const by_bid = new Map(resps.map((r) => [r.bId, r]));
             chunk.forEach((w, j) => {
                 const r = by_bid.get(String(j));

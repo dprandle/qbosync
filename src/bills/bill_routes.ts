@@ -1,5 +1,5 @@
 import { FastifyInstance } from "fastify";
-import { qbo_client, qbo_api_error } from "../qbo/client";
+import { qbo_api_error } from "../qbo/client";
 import { qbo_not_connected_error } from "../qbo/auth";
 import { create_bills, type bill_create_item } from "./create";
 import { delete_bill, type bill_delete_request } from "./delete";
@@ -8,8 +8,6 @@ import { run_bill_write } from "./lock";
 // Bill routes behind zetrick-api's /quickbooks/bills, which authenticates Uber and
 // relays the status and body back unchanged. Registered under the /bills prefix by
 // api_server.ts.
-
-const qbo = new qbo_client();
 
 // Only the envelope is checked here. Each bill's fields are validated by create_bills so a
 // bad bill is that bill's error rather than a 400 for the whole request.
@@ -61,7 +59,7 @@ export async function bill_routes(app: FastifyInstance): Promise<void> {
             const by = req.body.requested_by || "unknown user";
             ilog(`[api] Creating ${bills.length} bills for ${by}`);
             try {
-                return { results: await run_bill_write(() => create_bills(qbo, bills)) };
+                return { results: await run_bill_write(() => create_bills(bills)) };
             } catch (err) {
                 if (err instanceof qbo_not_connected_error) {
                     return reply.code(503).send({ message: err.message });
@@ -78,7 +76,7 @@ export async function bill_routes(app: FastifyInstance): Promise<void> {
     app.post<{ Body: bill_delete_request }>("/delete", { schema: { body: delete_body_schema } }, async (req, reply) => {
         ilog(`[api] Deleting bill ${req.body.bill_id} for ${req.body.requested_by || "unknown user"}`);
         try {
-            return await run_bill_write(() => delete_bill(qbo, req.body));
+            return await run_bill_write(() => delete_bill(req.body));
         } catch (err) {
             if (err instanceof qbo_not_connected_error) {
                 return reply.code(503).send({ message: err.message });

@@ -1,7 +1,6 @@
 import "../global_setup";
 import mongo from "../db";
 import { config } from "../config";
-import { qbo_client } from "../qbo/client";
 import { create_qbo_object_map_item } from "../qbo/object_map";
 import { make_ci_now } from "../uobj_common";
 import { find_vendor_by_display_name, get_vendor_log_str } from "./vendor_api";
@@ -41,12 +40,11 @@ async function main(): Promise<void> {
 
     await mongo.connect();
     try {
-        const qbo = new qbo_client();
         const map_col = mongo.get_qbo_map_objects();
 
         const sc = await mongo.get_subcs().findOne({ _id: subc_id });
         if (!sc) throw new Error(`No subcontractor has the id ${subc_id}`);
-        const found = await find_vendor_by_display_name(qbo, vendor_name);
+        const found = await find_vendor_by_display_name(vendor_name);
         const vendor = found?.DisplayName === vendor_name ? found : null;
         if (!vendor) throw new Error(`No QBO vendor has the display name "${vendor_name}"`);
 
@@ -135,7 +133,7 @@ async function main(): Promise<void> {
 
         if (will_push) {
             ilog(`[link] Sync: ${vendor_str} gets the subc's fields:`, redact_payload(payload));
-            const holder = await find_vendor_by_display_name(qbo, payload.DisplayName ?? "");
+            const holder = await find_vendor_by_display_name(payload.DisplayName ?? "");
             if (holder && holder.Id !== vendor.Id) {
                 wlog(
                     `[link] WARNING: ${get_vendor_log_str(holder)} already has the DisplayName the sync will push, ` +
@@ -154,7 +152,7 @@ async function main(): Promise<void> {
 
         // process_subc records and alerts on a permanent QBO rejection instead of throwing,
         // so check the mapping to see whether the sync went through.
-        const ctx = { qbo, owners, mappings: await load_mappings([sc._id]) };
+        const ctx = { owners, mappings: await load_mappings([sc._id]) };
         await process_subc(sc, ctx, false);
         const after = await map_col.findOne({ type: "vendor", our_id: sc._id });
         if (after?.qbo_id !== vendor.Id || after.synced_hash !== hash) {

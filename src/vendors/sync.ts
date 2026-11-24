@@ -9,7 +9,7 @@ import {
 } from "../sync_state";
 import { create_qbo_object_map_item, type qbo_object_map } from "../qbo/object_map";
 import { make_ci_now, INVALID_DATETIME } from "../uobj_common";
-import { qbo_client, qbo_api_error } from "../qbo/client";
+import { qbo_api_error } from "../qbo/client";
 import {
     type qbo_vendor,
     get_vendor,
@@ -50,7 +50,6 @@ type candidate = {
 };
 
 export type subc_sync_ctx = {
-    qbo: qbo_client;
     owners: Map<string, hresource_doc>;
     mappings: Map<string, qbo_object_map>;
 };
@@ -95,13 +94,8 @@ async function save_mapping_after_write(mapping: qbo_object_map, vendor: qbo_ven
 // the vendor by hand first. Link it only when that's unambiguous - an exact
 // DisplayName match, not already linked to another subc, and a TIN whose visible last
 // four digits match ours. Anything else stays a permanent failure for a human.
-async function try_link_existing(
-    qbo: qbo_client,
-    label: string,
-    display_name: string,
-    tin: string
-): Promise<qbo_vendor | null> {
-    const existing = await find_vendor_by_display_name(qbo, display_name);
+async function try_link_existing(label: string, display_name: string, tin: string): Promise<qbo_vendor | null> {
+    const existing = await find_vendor_by_display_name(display_name);
     if (!existing) return null;
     const linked = await mongo.get_qbo_map_objects().findOne({ type: "vendor", qbo_id: existing.Id });
     if (linked) return null;
@@ -138,7 +132,7 @@ export async function process_subc(sc: subc_doc, ctx: subc_sync_ctx, from_sweep:
                 wlog(`[vnd] ${label} is linked but incomplete (missing ${missing.join(", ")}) - not updating vendor`);
                 return;
             }
-            const vendor = await get_vendor(ctx.qbo, mapping.qbo_id);
+            const vendor = await get_vendor(mapping.qbo_id);
             if (!vendor) {
                 // Stale mapping (vendor gone from this realm). Drop it and fall through
                 // to the create path.
@@ -153,7 +147,7 @@ export async function process_subc(sc: subc_doc, ctx: subc_sync_ctx, from_sweep:
                     return;
                 }
                 const write = r.active ? payload : { Active: false };
-                const updated = await update_vendor(ctx.qbo, vendor.Id, vendor.SyncToken, write);
+                const updated = await update_vendor(vendor.Id, vendor.SyncToken, write);
                 await save_mapping_after_write(mapping, updated, hash);
                 clear_vendor_failure(sc._id);
                 ilog(`[vnd] Updated ${get_vendor_log_str(updated)} for ${label} with:`, redact_payload(write));
@@ -170,15 +164,15 @@ export async function process_subc(sc: subc_doc, ctx: subc_sync_ctx, from_sweep:
 
         let vendor: qbo_vendor;
         try {
-            vendor = await create_vendor(ctx.qbo, payload);
+            vendor = await create_vendor(payload);
             ilog(`[vnd] Created ${get_vendor_log_str(vendor)} for ${label}:`, redact_payload(payload));
         } catch (err) {
             const existing =
                 err instanceof qbo_api_error && err.codes.includes(QBO_DUPLICATE_NAME)
-                    ? await try_link_existing(ctx.qbo, label, payload.DisplayName!, r.tin)
+                    ? await try_link_existing(label, payload.DisplayName!, r.tin)
                     : null;
             if (!existing) throw err;
-            vendor = await update_vendor(ctx.qbo, existing.Id, existing.SyncToken, payload);
+            vendor = await update_vendor(existing.Id, existing.SyncToken, payload);
         }
         const map_obj = create_qbo_object_map_item(
             vendor.Id,
@@ -207,7 +201,7 @@ function max_at(dates: Date[], fallback: Date): Date {
     return dates.reduce((m, d) => (d > m ? d : m), fallback);
 }
 
-export async function update_vendors_from_subcs(qbo: qbo_client): Promise<void> {
+export async function update_vendors_from_subcs(): Promise<void> {
     // Not connected (or the refresh token died): leave the cursors where they are so
     // nothing is skipped, and try again next tick. qbo_auth has already alerted.
     try {
@@ -277,7 +271,6 @@ export async function update_vendors_from_subcs(qbo: qbo_client): Promise<void> 
 
     const list = [...candidates.values()];
     const ctx: subc_sync_ctx = {
-        qbo,
         owners: await load_owners(list.map((c) => c.subc)),
         mappings: await load_mappings(list.map((c) => c.subc._id)),
     };

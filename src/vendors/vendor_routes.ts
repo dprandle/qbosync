@@ -1,14 +1,12 @@
 import { FastifyInstance } from "fastify";
 import mongo from "../db";
-import { qbo_client, qbo_api_error } from "../qbo/client";
+import { qbo_api_error } from "../qbo/client";
 import { qbo_not_connected_error } from "../qbo/auth";
 import { get_vendor } from "./vendor_api";
 
 // Vendor routes behind zetrick-api's /quickbooks/vendors/*, which authenticates Uber
 // and relays the status and body back unchanged. Registered under the /vendors prefix
 // by api_server.ts.
-
-const qbo = new qbo_client();
 
 export async function vendor_routes(app: FastifyInstance): Promise<void> {
     // The QBO vendor linked to a subcontractor. 404 when the subc has no vendor yet
@@ -21,7 +19,7 @@ export async function vendor_routes(app: FastifyInstance): Promise<void> {
             if (!mapping) {
                 return reply.code(404).send({ message: `No QuickBooks vendor linked to subcontractor ${subc_id}` });
             }
-            const vendor = await get_vendor(qbo, mapping.qbo_id);
+            const vendor = await get_vendor(mapping.qbo_id);
             if (!vendor) {
                 return reply.code(404).send({ message: `QuickBooks vendor ${mapping.qbo_id} no longer exists` });
             }
