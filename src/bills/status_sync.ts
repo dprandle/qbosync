@@ -1,7 +1,7 @@
 import mongo from "../db";
 import { get_sync_state, save_bill_state, CURSOR_EPOCH } from "../sync_state";
 import { track_cursor_floor } from "../alerts";
-import { get_connection, qbo_not_connected_error } from "../qbo/auth";
+import { get_connection, is_qbo_not_connected_error } from "../qbo/auth";
 import {
     type qbo_bill,
     fetch_bill_changes,
@@ -124,7 +124,7 @@ export async function update_bill_statuses(): Promise<void> {
     try {
         await get_connection();
     } catch (err) {
-        if (err instanceof qbo_not_connected_error) {
+        if (is_qbo_not_connected_error(err)) {
             wlog(`[bills] ${err.message} - skipping pass`);
             return;
         }

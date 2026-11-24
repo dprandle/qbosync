@@ -66,17 +66,29 @@ export type qbo_entity = {
 // permanent: QBO rejected the data itself (validation, duplicate name) - retrying the
 // same payload will fail the same way, so callers record it and move on rather than
 // retrying. Everything else (network, 5xx, 429, auth, stale SyncToken) is transient.
-export class qbo_api_error extends Error {
-    constructor(
-        message: string,
-        readonly status: number,
-        readonly fault_type: string,
-        readonly codes: string[],
-        readonly permanent: boolean
-    ) {
-        super(message);
-        this.name = "qbo_api_error";
-    }
+export type qbo_api_error = Error & {
+    kind: "qbo_api_error";
+    status: number;
+    fault_type: string;
+    codes: string[];
+    permanent: boolean;
+};
+
+// A real Error (message, stack) with the details tagged on, so it logs like any other.
+function make_qbo_api_error(
+    message: string,
+    status: number,
+    fault_type: string,
+    codes: string[],
+    permanent: boolean
+): qbo_api_error {
+    const err = new Error(message);
+    err.name = "qbo_api_error";
+    return Object.assign(err, { kind: "qbo_api_error" as const, status, fault_type, codes, permanent });
+}
+
+export function is_qbo_api_error(err: unknown): err is qbo_api_error {
+    return err instanceof Error && (err as Partial<qbo_api_error>).kind === "qbo_api_error";
 }
 
 function parse_fault(status: number, method: string, path: string, text: string): qbo_api_error {
@@ -97,7 +109,7 @@ function parse_fault(status: number, method: string, path: string, text: string)
     }
     const permanent =
         status === 400 && fault_type === "ValidationFault" && !codes.some((c) => TRANSIENT_FAULT_CODES.has(c));
-    return new qbo_api_error(
+    return make_qbo_api_error(
         `QBO ${method} ${path} ${status} ${fault_type}: ${detail}`,
         status,
         fault_type,
@@ -155,7 +167,7 @@ export async function qbo_read<T extends qbo_entity>(
         const res = await qbo_request("GET", `/${entity.toLowerCase()}/${encodeURIComponent(id)}`, {});
         return res[entity] as T;
     } catch (err) {
-        if (!(err instanceof qbo_api_error)) throw err;
+        if (!is_qbo_api_error(err)) throw err;
         // A ValidationFault on a GET is either a missing entity (see above) or a
         // genuinely bad request. A query settles it: nothing found means missing;
         // found means the original error stands. If the query itself fails its error

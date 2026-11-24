@@ -38,11 +38,16 @@ type qbo_token_response = {
     token_type: string;
 };
 
-export class qbo_not_connected_error extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = "qbo_not_connected_error";
-    }
+export type qbo_not_connected_error = Error & { kind: "qbo_not_connected_error" };
+
+function make_qbo_not_connected_error(message: string): qbo_not_connected_error {
+    const err = new Error(message);
+    err.name = "qbo_not_connected_error";
+    return Object.assign(err, { kind: "qbo_not_connected_error" as const });
+}
+
+export function is_qbo_not_connected_error(err: unknown): err is qbo_not_connected_error {
+    return err instanceof Error && (err as Partial<qbo_not_connected_error>).kind === "qbo_not_connected_error";
 }
 
 let cached: qbo_connection | null | undefined;
@@ -153,7 +158,7 @@ async function do_refresh(conn: qbo_connection): Promise<qbo_connection> {
     } catch (err: any) {
         if (err?.invalid_grant) {
             await alert_connection_dead(String(err));
-            throw new qbo_not_connected_error(`QBO refresh token rejected - reconnect required: ${err}`);
+            throw make_qbo_not_connected_error(`QBO refresh token rejected - reconnect required: ${err}`);
         }
         throw err;
     }
@@ -164,9 +169,9 @@ async function do_refresh(conn: qbo_connection): Promise<qbo_connection> {
 // rotated refresh token is only ever spent once.
 export async function get_connection(force = false): Promise<qbo_connection> {
     const conn = load_connection();
-    if (!conn) throw new qbo_not_connected_error("QuickBooks is not connected - visit /quickbooks/connect");
+    if (!conn) throw make_qbo_not_connected_error("QuickBooks is not connected - visit /quickbooks/connect");
     if (!realm_allowed(conn.realm_id)) {
-        throw new qbo_not_connected_error(
+        throw make_qbo_not_connected_error(
             `Stored QBO realm ${conn.realm_id} does not match QBO_EXPECTED_REALM_ID ${config.qbo_expected_realm_id}`
         );
     }

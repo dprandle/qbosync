@@ -9,7 +9,7 @@ import {
 } from "../sync_state";
 import { create_qbo_object_map_item, type qbo_object_map } from "../qbo/object_map";
 import { make_ci_now, INVALID_DATETIME } from "../uobj_common";
-import { qbo_api_error } from "../qbo/client";
+import { is_qbo_api_error } from "../qbo/client";
 import {
     type qbo_vendor,
     get_vendor,
@@ -18,7 +18,7 @@ import {
     find_vendor_by_display_name,
     get_vendor_log_str,
 } from "./vendor_api";
-import { get_connection, qbo_not_connected_error } from "../qbo/auth";
+import { get_connection, is_qbo_not_connected_error } from "../qbo/auth";
 import { track_cursor_floor } from "../alerts";
 import { record_vendor_failure, clear_vendor_failure } from "./failures";
 import {
@@ -168,7 +168,7 @@ export async function process_subc(sc: subc_doc, ctx: subc_sync_ctx, from_sweep:
             ilog(`[vnd] Created ${get_vendor_log_str(vendor)} for ${label}:`, redact_payload(payload));
         } catch (err) {
             const existing =
-                err instanceof qbo_api_error && err.codes.includes(QBO_DUPLICATE_NAME)
+                is_qbo_api_error(err) && err.codes.includes(QBO_DUPLICATE_NAME)
                     ? await try_link_existing(label, payload.DisplayName!, r.tin)
                     : null;
             if (!existing) throw err;
@@ -185,7 +185,7 @@ export async function process_subc(sc: subc_doc, ctx: subc_sync_ctx, from_sweep:
         ctx.mappings.set(sc._id, map_obj);
         clear_vendor_failure(sc._id);
     } catch (err) {
-        if (err instanceof qbo_api_error && err.permanent) {
+        if (is_qbo_api_error(err) && err.permanent) {
             const msg = err.codes.includes(QBO_DUPLICATE_NAME)
                 ? `The name "${payload.DisplayName}" is already used by another QuickBooks vendor, customer or employee (${err.message})`
                 : err.message;
@@ -207,7 +207,7 @@ export async function update_vendors_from_subcs(): Promise<void> {
     try {
         await get_connection();
     } catch (err) {
-        if (err instanceof qbo_not_connected_error) {
+        if (is_qbo_not_connected_error(err)) {
             wlog(`[vnd] ${err.message} - skipping pass`);
             return;
         }
@@ -298,7 +298,7 @@ export async function update_vendors_from_subcs(): Promise<void> {
         } catch (err) {
             // Lost the connection mid-pass: the rest would all fail too. Bail without
             // saving either cursor so this whole changed set is re-scanned next time.
-            if (err instanceof qbo_not_connected_error) {
+            if (is_qbo_not_connected_error(err)) {
                 wlog(`[vnd] ${err.message} - aborting pass without advancing cursors`);
                 return;
             }

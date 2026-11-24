@@ -1,7 +1,7 @@
 import { FastifyInstance } from "fastify";
 import mongo from "../db";
-import { qbo_api_error } from "../qbo/client";
-import { qbo_not_connected_error } from "../qbo/auth";
+import { is_qbo_api_error } from "../qbo/client";
+import { is_qbo_not_connected_error } from "../qbo/auth";
 import { get_vendor } from "./vendor_api";
 
 // Vendor routes behind zetrick-api's /quickbooks/vendors/*, which authenticates Uber
@@ -25,11 +25,11 @@ export async function vendor_routes(app: FastifyInstance): Promise<void> {
             }
             return vendor;
         } catch (err) {
-            if (err instanceof qbo_not_connected_error) {
+            if (is_qbo_not_connected_error(err)) {
                 return reply.code(503).send({ message: err.message });
             }
             elog(`[api] Vendor lookup for subc ${subc_id} failed: ${err}`);
-            const status = err instanceof qbo_api_error ? 502 : 500;
+            const status = is_qbo_api_error(err) ? 502 : 500;
             return reply.code(status).send({ message: String(err instanceof Error ? err.message : err) });
         }
     });

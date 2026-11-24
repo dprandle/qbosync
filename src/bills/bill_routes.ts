@@ -1,6 +1,6 @@
 import { FastifyInstance } from "fastify";
-import { qbo_api_error } from "../qbo/client";
-import { qbo_not_connected_error } from "../qbo/auth";
+import { is_qbo_api_error } from "../qbo/client";
+import { is_qbo_not_connected_error } from "../qbo/auth";
 import { create_bills, type bill_create_item } from "./create";
 import { delete_bill, type bill_delete_request } from "./delete";
 import { run_bill_write } from "./lock";
@@ -61,11 +61,11 @@ export async function bill_routes(app: FastifyInstance): Promise<void> {
             try {
                 return { results: await run_bill_write(() => create_bills(bills)) };
             } catch (err) {
-                if (err instanceof qbo_not_connected_error) {
+                if (is_qbo_not_connected_error(err)) {
                     return reply.code(503).send({ message: err.message });
                 }
                 elog(`[api] Bill creation failed: ${err}`);
-                const status = err instanceof qbo_api_error ? 502 : 500;
+                const status = is_qbo_api_error(err) ? 502 : 500;
                 return reply.code(status).send({ message: String(err instanceof Error ? err.message : err) });
             }
         }
@@ -78,11 +78,11 @@ export async function bill_routes(app: FastifyInstance): Promise<void> {
         try {
             return await run_bill_write(() => delete_bill(req.body));
         } catch (err) {
-            if (err instanceof qbo_not_connected_error) {
+            if (is_qbo_not_connected_error(err)) {
                 return reply.code(503).send({ message: err.message });
             }
             elog(`[api] Bill delete failed: ${err}`);
-            const status = err instanceof qbo_api_error ? 502 : 500;
+            const status = is_qbo_api_error(err) ? 502 : 500;
             return reply.code(status).send({ message: String(err instanceof Error ? err.message : err) });
         }
     });

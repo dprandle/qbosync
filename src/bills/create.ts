@@ -38,14 +38,6 @@ export type bill_create_result =
       }
     | { ref: string; status: "error"; error_code: bill_error_code; message: string };
 
-// A request we can't act on at all (missing config) - the route answers it with a 500.
-export class bill_config_error extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = "bill_config_error";
-    }
-}
-
 // QBO limits (Bill.DocNumber is 21 characters, PrivateNote 4000, line Description 4000).
 const MAX_DOC_NUMBER = 21;
 const MAX_NOTE = 4000;
@@ -123,7 +115,8 @@ async function load_vendors(subc_ids: string[]): Promise<Map<string, qbo_vendor>
 
 export async function create_bills(items: bill_create_item[]): Promise<bill_create_result[]> {
     if (!config.qbo_bill_expense_account_id) {
-        throw new bill_config_error("QBO_BILL_EXPENSE_ACCOUNT_ID is not set in qbosync - bills cannot be created");
+        // A request we can't act on at all - the route answers it with a 500.
+        throw new Error("QBO_BILL_EXPENSE_ACCOUNT_ID is not set in qbosync - bills cannot be created");
     }
 
     const results = new Map<string, bill_create_result>();
