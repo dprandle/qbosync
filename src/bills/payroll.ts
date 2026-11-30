@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import mongo from "../db";
 import { type change_info, make_ci_now, INVALID_DATETIME } from "../uobj_common";
-import { BILL_STATUS_NONE, BILL_STATUS_CREATED, BILL_STATUS_PARTIALLY_PAID } from "./bill_api";
+import { BILL_STATUS_NONE, BILL_STATUS_CREATED, BILL_STATUS_PARTIALLY_PAID, to_cents } from "./bill_api";
 
 // The part of Uber's payroll records (payroll_record.h) the bill status pass touches.
 // There is one record per worker per payment, and Uber copies a subc's bill onto every
@@ -14,8 +14,23 @@ import { BILL_STATUS_NONE, BILL_STATUS_CREATED, BILL_STATUS_PARTIALLY_PAID } fro
 export type payroll_bill = {
     status: number; // Uber's qbo_bill_status - see BILL_STATUS_* in bill_api.ts
     id: string; // QBO bill id, "" when there is no bill
-    last_pulled: Date; // when the status last changed
+    last_pulled: Date; // when the status or amounts last changed
+    // The bill's amount and what is still owed on it. Uber compares the total with what
+    // the payment comes to now. Missing on bills saved before these were recorded.
+    total?: number;
+    balance?: number;
 };
+
+// What a bill's records should say.
+export type payroll_bill_state = { status: number; total: number; balance: number };
+
+export function bill_state_matches(qbb: payroll_bill, state: payroll_bill_state): boolean {
+    return (
+        qbb.status === state.status &&
+        to_cents(qbb.total) === to_cents(state.total) &&
+        to_cents(qbb.balance) === to_cents(state.balance)
+    );
+}
 
 export type payroll_record_doc = {
     _id: string; // "<payroll prefix>/<worker>"
@@ -55,12 +70,16 @@ export async function load_records_for_bills(bill_ids: string[]): Promise<payrol
     return out;
 }
 
-// Ids of the bills Uber thinks are still owed (on active records).
-export async function load_open_bill_ids(): Promise<string[]> {
+// Ids of the bills to check against QuickBooks (on active records): the ones Uber thinks
+// are still owed, and any whose amounts were never recorded.
+export async function load_reconcile_bill_ids(): Promise<string[]> {
     const ids = new Set<string>();
     for (const col of mongo.get_payroll_subc_collections()) {
         const found = await col.distinct("qbb.id", {
-            "qbb.status": { $in: [BILL_STATUS_CREATED, BILL_STATUS_PARTIALLY_PAID] },
+            $or: [
+                { "qbb.status": { $in: [BILL_STATUS_CREATED, BILL_STATUS_PARTIALLY_PAID] } },
+                { "qbb.id": { $gt: "" }, "qbb.total": { $not: { $gt: 0 } } },
+            ],
             ...NOT_ARCHIVED,
         });
         for (const id of found) if (id) ids.add(id);
@@ -68,14 +87,31 @@ export async function load_open_bill_ids(): Promise<string[]> {
     return [...ids];
 }
 
-// Sets the bill's status on its records that don't have it yet. Returns how many changed.
-export async function set_bill_status(bill_id: string, status: number): Promise<number> {
+// Sets the bill's status and amounts on its records that don't have them yet. Returns how
+// many changed.
+export async function set_bill_state(bill_id: string, state: payroll_bill_state): Promise<number> {
     let n = 0;
     for (const col of mongo.get_payroll_subc_collections()) {
         const now_ci = make_ci_now();
         const res = await col.updateMany(
-            { "qbb.id": bill_id, "qbb.status": { $ne: status }, ...NOT_ARCHIVED },
-            { $set: { "qbb.status": status, "qbb.last_pulled": now_ci.on, last_update: now_ci } }
+            {
+                "qbb.id": bill_id,
+                $or: [
+                    { "qbb.status": { $ne: state.status } },
+                    { "qbb.total": { $ne: state.total } },
+                    { "qbb.balance": { $ne: state.balance } },
+                ],
+                ...NOT_ARCHIVED,
+            },
+            {
+                $set: {
+                    "qbb.status": state.status,
+                    "qbb.total": state.total,
+                    "qbb.balance": state.balance,
+                    "qbb.last_pulled": now_ci.on,
+                    last_update: now_ci,
+                },
+            }
         );
         n += res.modifiedCount;
     }
@@ -90,7 +126,7 @@ export async function clear_bill(bill_id: string): Promise<number> {
             { "qbb.id": bill_id, ...NOT_ARCHIVED },
             {
                 $set: {
-                    qbb: { status: BILL_STATUS_NONE, id: "", last_pulled: INVALID_DATETIME },
+                    qbb: { status: BILL_STATUS_NONE, id: "", last_pulled: INVALID_DATETIME, total: 0, balance: 0 },
                     last_update: make_ci_now(),
                 },
             }

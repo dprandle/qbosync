@@ -8,23 +8,27 @@ import {
     fetch_bills_by_ids,
     bill_status_from_bill,
     get_bill_log_str,
+    to_cents,
+    BILL_STATUS_MANUAL_PAID,
 } from "./bill_api";
 import {
     type payroll_bill_record,
+    type payroll_bill_state,
+    bill_state_matches,
     payroll_prefix,
     make_bill_docnum,
     load_records_for_bills,
-    load_open_bill_ids,
-    set_bill_status,
+    load_reconcile_bill_ids,
+    set_bill_state,
     clear_bill,
 } from "./payroll";
 
-// Keeps the bill status on Uber's payroll records in step with QuickBooks: paid, partly
-// paid, payment removed, or the bill deleted in QuickBooks. Uber sees the writes through
-// its change streams.
+// Keeps the bill on Uber's payroll records in step with QuickBooks: its status (paid,
+// partly paid, payment removed, or the bill deleted in QuickBooks) and its total and
+// balance. Uber sees the writes through its change streams.
 //
 // Each pass asks QBO for the bills that changed since the last pass and writes a record
-// only when its status differs from the bill's. That is also why the bills Uber creates
+// only when its status or amounts differ from the bill's. That is also why the bills Uber creates
 // and deletes through us need no special handling: by the time QBO reports them, Uber's
 // records either already say the same thing or don't carry the bill id (yet, or any
 // more), and nothing is written. Bills that no record carries aren't ours and are ignored.
@@ -77,11 +81,18 @@ async function apply_bill_changes(bills: qbo_bill[], deleted_ids: string[]): Pro
             );
             continue;
         }
-        const status = bill_status_from_bill(bill);
-        if (records.every((r) => r.qbb.status === status)) continue;
-        const n = await set_bill_status(bill.Id, status);
+        // A status a user set by hand stays; the amounts are still kept current.
+        const manual = records.some((r) => r.qbb.status === BILL_STATUS_MANUAL_PAID);
+        const state: payroll_bill_state = {
+            status: manual ? BILL_STATUS_MANUAL_PAID : bill_status_from_bill(bill),
+            total: to_cents(bill.TotalAmt) / 100,
+            balance: to_cents(bill.Balance) / 100,
+        };
+        if (records.every((r) => bill_state_matches(r.qbb, state))) continue;
+        const n = await set_bill_state(bill.Id, state);
+        const was = records[0].qbb;
         ilog(
-            `[bills] ${get_bill_log_str(bill)} balance ${bill.Balance}: status ${records[0].qbb.status} -> ${status} on ${n} payroll records`
+            `[bills] ${get_bill_log_str(bill)}: status ${was.status} -> ${state.status}, total ${was.total ?? "unset"} -> ${state.total}, balance ${was.balance ?? "unset"} -> ${state.balance} on ${n} payroll records`
         );
     }
 
@@ -98,9 +109,10 @@ async function apply_bill_changes(bills: qbo_bill[], deleted_ids: string[]): Pro
 // Checks every bill Uber still shows as owed against QuickBooks. The delta pass can't
 // repair a status after the fact - an Uber client saving a stale copy of a record puts
 // the old status back, and QBO won't report that bill again - and it has nothing to go on
-// at all without a usable cursor.
+// at all without a usable cursor. Bills with no amounts recorded (saved before Uber kept
+// them) are checked too, which fills them in.
 async function reconcile_open_bills(): Promise<void> {
-    const ids = await load_open_bill_ids();
+    const ids = await load_reconcile_bill_ids();
     if (ids.length === 0) return;
     const bills = await fetch_bills_by_ids(ids);
     const found = new Set(bills.map((b) => b.Id));
@@ -108,7 +120,7 @@ async function reconcile_open_bills(): Promise<void> {
         bills,
         ids.filter((id) => !found.has(id))
     );
-    ilog(`[bills] Reconciled ${ids.length} open bills`);
+    ilog(`[bills] Reconciled ${ids.length} bills`);
 }
 
 // The bills feature's cleanup pass.

@@ -34,7 +34,7 @@ export function get_bill(id: string): Promise<qbo_bill | null> {
 // its total (a vendor credit applied to it lowers the balance too).
 export function bill_has_payment(b: qbo_bill): boolean {
     const paid_link = (b.LinkedTxn ?? []).some((t) => t.TxnType.startsWith("BillPayment"));
-    return paid_link || Math.round((b.TotalAmt ?? 0) * 100) !== Math.round((b.Balance ?? 0) * 100);
+    return paid_link || to_cents(b.TotalAmt) !== to_cents(b.Balance);
 }
 
 // Bills with any of `doc_numbers` (every vendor). One query per doc number - an Uber
@@ -49,17 +49,25 @@ export async function fetch_bills_by_doc_numbers(doc_numbers: string[]): Promise
     return out;
 }
 
-// Uber's qbo_bill_status (payroll_record.h), stored as an int on its payroll records.
+// Uber's qbo_bill_status (payroll_record.h), stored as an int on its payroll records - so
+// the values must stay as they are there.
 export const BILL_STATUS_NONE = 0;
 export const BILL_STATUS_CREATED = 1;
 export const BILL_STATUS_PAID = 2;
 export const BILL_STATUS_ERROR = 3;
 export const BILL_STATUS_PARTIALLY_PAID = 4;
+// Set by a user in Uber, never from the bill.
+export const BILL_STATUS_MANUAL_PAID = 5;
+
+// A QBO amount in whole cents, for comparing.
+export function to_cents(amount: number | undefined): number {
+    return Math.round((amount ?? 0) * 100);
+}
 
 // The status Uber shows for a bill that exists - the same rule as its
 // qbo_bill_status_from_amounts.
 export function bill_status_from_bill(b: qbo_bill): number {
-    if (Math.round((b.Balance ?? 0) * 100) <= 0) return BILL_STATUS_PAID;
+    if (to_cents(b.Balance) <= 0) return BILL_STATUS_PAID;
     return bill_has_payment(b) ? BILL_STATUS_PARTIALLY_PAID : BILL_STATUS_CREATED;
 }
 
