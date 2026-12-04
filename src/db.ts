@@ -3,6 +3,7 @@ import { config } from "./config";
 import { type qbo_object_map } from "./qbo/object_map";
 import { type subc_doc, type hresource_doc } from "./vendors/subc";
 import { type payroll_record_doc } from "./bills/payroll";
+import { type payment_record_doc } from "./expenses/payment_record";
 
 let client: MongoClient;
 let db: Db;
@@ -53,6 +54,11 @@ function get_payroll_subc_collections(): Collection<payroll_record_doc>[] {
     return PAYROLL_SUBC_COLLECTIONS.map((name) => db.collection<payroll_record_doc>(name));
 }
 
+// Uber's payments and expenses. Expenses are only ever inserted here (expenses/import.ts).
+function get_payment_records(): Collection<payment_record_doc> {
+    return db.collection<payment_record_doc>("payment_record");
+}
+
 const mongo = {
     connect,
     disconnect,
@@ -62,6 +68,7 @@ const mongo = {
     get_subcs,
     get_hresources,
     get_payroll_subc_collections,
+    get_payment_records,
 };
 
 export default mongo;

@@ -8,6 +8,21 @@ function optional_int(key: string, default_val: number): number {
     return parseInt(process.env[key] ?? String(default_val), 10);
 }
 
+function id_list(key: string): string[] {
+    return (process.env[key] ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
+}
+
+// A yyyy-MM-dd date, or "" when unset.
+function optional_date(key: string): string {
+    const val = (process.env[key] ?? "").trim();
+    if (val && (!/^\d{4}-\d{2}-\d{2}$/.test(val) || Number.isNaN(Date.parse(val))))
+        throw new Error(`${key} must be a yyyy-MM-dd date, got ${val}`);
+    return val;
+}
+
 function qbo_env(): "sandbox" | "production" {
     const val = process.env["QBO_ENV"] ?? "sandbox";
     if (val !== "sandbox" && val !== "production") throw new Error(`QBO_ENV must be sandbox or production, got ${val}`);
@@ -51,6 +66,12 @@ export const config = {
     // when empty. Bill creation is refused until the expense account is set.
     qbo_bill_expense_account_id: process.env["QBO_BILL_EXPENSE_ACCOUNT_ID"] ?? "",
     qbo_bill_ap_account_id: process.env["QBO_BILL_AP_ACCOUNT_ID"] ?? "",
+
+    // Expenses imported for Uber (see expenses/): purchases with a line on one of these
+    // accounts or any account under them, dated on or after the start date (yyyy-MM-dd).
+    // Nothing is imported until both are set.
+    qbo_expense_account_ids: id_list("QBO_EXPENSE_ACCOUNT_IDS"),
+    qbo_expense_start_date: optional_date("QBO_EXPENSE_START_DATE"),
 
     // Loopback-only API server that zetrick-api forwards /quickbooks/* to.
     api_server_port: optional_int("API_SERVER_PORT", 3002),

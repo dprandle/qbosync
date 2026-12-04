@@ -1,6 +1,6 @@
 * qbosync
 
-A Node/TypeScript service that owns everything QuickBooks Online (QBO) for UberMail: the OAuth connection, background syncs (subcontractors → 1099 vendors today) and a loopback API for request/response features (expenses etc., later). It is the only process that talks to QBO. The UberMail desktop app knows nothing about QuickBooks, and zetrick-api is the public edge that forwards to it.
+A Node/TypeScript service that owns everything QuickBooks Online (QBO) for UberMail: the OAuth connection, background syncs (subcontractors → 1099 vendors, bill statuses, expenses imported for review) and a loopback API for request/response features (bills). It is the only process that talks to QBO. The UberMail desktop app knows nothing about QuickBooks, and zetrick-api is the public edge that forwards to it.
 
 #+begin_example
 Intuit redirect / Uber ──▶ zetrick-api (public, authenticates callers) ──▶ qbosync (127.0.0.1:3002)
@@ -23,6 +23,7 @@ The sync side is modeled on [[https://github.com/dprandle/qbtsync][qbtsync]]: on
 | =src/qbo/object_map.ts= | =qbo_object_map= mapping documents                                                |
 | =src/qbo/oauth_routes.ts= | =/oauth/*= routes zetrick-api forwards to                                       |
 | =src/bills/=            | Bill creation for Uber subc payments (=POST /bills=)                               |
+| =src/expenses/=         | Expense import: QBO purchases on the configured accounts become Uber payments that need review |
 | =src/vendors/=          | Vendor sync: field resolution (=subc.ts=), sync pass, cleanup, failures, bootstrap, preview |
 | =src/sync_state.ts=, =src/alerts.ts= | Persisted cursors/flags and SendGrid alerts, shared                  |
 
@@ -161,6 +162,19 @@ Uber keeps each bill on its subc payroll records (=payroll_record/Active-subc= a
 
 The answer is =200= with ={ result, message }=, where =result= is =deleted=, =not_found= (already gone), =paid= (not deleted; =total= and =balance= set) or =mismatch= (not deleted). Failures to check at all get a non-2xx ={ message }=.
 
+** Expenses
+
+Purchases in QuickBooks (cash, check and credit card expenses) charged to the configured accounts are imported into Uber's =payment_record= collection as expenses with =needs_review= set and no contract. In Uber's costs/payments dialog a user assigns the contract/s and marks them reviewed; until then Uber leaves them out of its analytics. Nothing is ever written back to QuickBooks.
+
+- *Accounts*: =QBO_EXPENSE_ACCOUNT_IDS= (comma separated) and every account under them, however deep, inactive ones included. A transaction only names the exact account it was charged to, so the sub-accounts are resolved from the chart of accounts on each pass. =npm run list_accounts= prints the Ids and marks the configured ones. An Id that isn't in QuickBooks fails the pass.
+- *What is imported*: one payment record per =AccountBasedExpenseLineDetail= line on one of those accounts, so a purchase split over several accounts only brings in its matching lines. Item lines are skipped (they don't name an account), as are zero lines. Bills and journal entries are not looked at.
+- *The record*: =applied_to= and the id's day prefix are the purchase's =TxnDate=; =amount= is the line's, negative for a credit card refund; =category= is the account's own name (=Airfare= for =Travel:Airfare=); =remarks= is the payee, line description, memo and paying account; =custom_params= keeps =qbo_purchase_id= and =qbo_line_id=. The document is written exactly as Uber's client stores one (=expenses/payment_record.ts=), with =last_update= set to now so clients that already loaded that day pull it. Uber has no change stream on payments: an import shows up on the next refresh.
+- *Once only*: a purchase is imported once and its records are Uber's from then on - never updated or removed here, whatever happens to the purchase in QuickBooks, and free to be edited, re-dated or deleted in Uber. What stops a second import is a =qbo_object_map= row per purchase (type =expense=), inserted in the same transaction as the records. It is per purchase and not per line, so a line added later to an imported purchase is *not* picked up; a purchase with no matching line leaves no row and is imported if it is recategorised later.
+- *Start date*: nothing dated before =QBO_EXPENSE_START_DATE= is imported. Expenses entered in Uber by hand for that period will be there twice until the imported copy is deleted in review.
+- *Each tick*: QBO's change data capture for =Purchase= since =expenses.last_synced=, less a five minute overlap. With no cursor, a cursor over 29 days old, or a start date different from the last pass's, every purchase from the start date is queried instead - safe to repeat, since imported purchases are skipped.
+- *Cursor*: as for bills - it moves to a pass's start time only once the pass has finished, and a pass that keeps failing sends the floored cursor email (cursor name =expenses=).
+- *Idle*: the pass doesn't run until both settings are set.
+
 ** Collections
 
 *** =qbo_object_map=
@@ -168,8 +182,8 @@ The answer is =200= with ={ result, message }=, where =result= is =deleted=, =no
 | Field          | Description                                            |
 |----------------+--------------------------------------------------------|
 | =qbo_id=       | QBO entity =Id= (string)                               |
-| =our_id=       | Our document id (=subcontractor._id= for vendors)      |
-| =type=         | =vendor=                                               |
+| =our_id=       | Our document id (=subcontractor._id= for vendors; for expenses the first =payment_record._id= the purchase was given) |
+| =type=         | =vendor=, or =expense= (a purchase that has been imported; =qbo_id= is the purchase's) |
 | =synced_hash=  | HMAC of the last pushed payload; empty = never pushed  |
 | =qbo_modified= | =MetaData.LastUpdatedTime= after our last write        |
 
@@ -177,7 +191,7 @@ Plus the standard UberMail envelope. The unique indexes on ={type, qbo_id}= and 
 
 *** =sync_state.json=
 
-Per-feature cursors, bootstrap flags and failures (=vendors=), cleanup =last_run=, and floor-alert streaks.
+Per-feature cursors (=vendors=, =bills=, =expenses=), bootstrap flags and failures (=vendors=), cleanup =last_run=, and floor-alert streaks.
 
 ** Setup
 
@@ -196,6 +210,7 @@ Dev uses =QBO_ENV=sandbox= with the Intuit app's development keys and a sandbox 
 3. =npm run preview_vendors=: see what each subc will become and what's missing.
 4. =npm run bootstrap_vendors -- --dry-run=, review, then =npm run bootstrap_vendors=.
 5. The running service notices the flag on its next tick and starts the vendor pass. The first pass pushes our data onto every linked vendor (their =synced_hash= starts empty): expect DisplayNames normalized to Uber's names, TINs and 1099 flags filled in.
+6. Expenses: =npm run list_accounts=, then set =QBO_EXPENSE_ACCOUNT_IDS= and =QBO_EXPENSE_START_DATE= and restart. The first pass imports everything from the start date.
 
 *** systemd
 

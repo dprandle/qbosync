@@ -12,6 +12,7 @@ import { start_api_server } from "./api_server";
 import { update_vendors_from_subcs } from "./vendors/sync";
 import { run_vendor_cleanup } from "./vendors/cleanup";
 import { update_bill_statuses, run_bill_reconcile } from "./bills/status_sync";
+import { import_expenses } from "./expenses/import";
 
 const do_reset = process.argv.includes("--reset");
 
@@ -21,7 +22,7 @@ function sleep(ms: number): Promise<void> {
 
 // A feature with background work. `ready` gates its passes (e.g. vendors wait for
 // their one-time bootstrap); the API server and other features run regardless.
-// Add new features (expenses, ...) to FEATURES.
+// Add new features to FEATURES.
 type feature = {
     name: string;
     ready: () => boolean;
@@ -50,6 +51,12 @@ const FEATURES: feature[] = [
         not_ready_msg: "",
         sync: update_bill_statuses,
         cleanup: run_bill_reconcile,
+    },
+    {
+        name: "expenses",
+        ready: () => config.qbo_expense_account_ids.length > 0 && config.qbo_expense_start_date !== "",
+        not_ready_msg: "QBO_EXPENSE_ACCOUNT_IDS and QBO_EXPENSE_START_DATE are not both set",
+        sync: import_expenses,
     },
 ];
 

@@ -4,7 +4,8 @@ import { qbo_query_all, type qbo_entity } from "../qbo/client";
 
 // npm run list_accounts: prints the accounts a bill can use, with the Ids that go in
 // QBO_BILL_EXPENSE_ACCOUNT_ID (an Expense / Cost of Goods Sold / Other Expense account) and
-// QBO_BILL_AP_ACCOUNT_ID (an Accounts Payable account). QuickBooks doesn't show account Ids
+// QBO_BILL_AP_ACCOUNT_ID (an Accounts Payable account), and in QBO_EXPENSE_ACCOUNT_IDS
+// (the accounts expenses are imported from, each with the accounts listed under it). QuickBooks doesn't show account Ids
 // for income and expense accounts anywhere in its UI. Only reads from QBO, so it is safe to
 // run while the service is up.
 
@@ -33,6 +34,10 @@ async function main(): Promise<void> {
         [config.qbo_bill_expense_account_id, "<- QBO_BILL_EXPENSE_ACCOUNT_ID"],
         [config.qbo_bill_ap_account_id, "<- QBO_BILL_AP_ACCOUNT_ID"],
     ]);
+    for (const id of config.qbo_expense_account_ids) {
+        const mark = configured.get(id);
+        configured.set(id, `${mark ? `${mark} ` : ""}<- QBO_EXPENSE_ACCOUNT_IDS`);
+    }
     const id_w = Math.max(2, ...accounts.map((a) => a.Id.length));
     const name_w = Math.max(4, ...accounts.map((a) => (a.FullyQualifiedName ?? a.Name).length));
     for (const type of BILL_ACCOUNT_TYPES) {

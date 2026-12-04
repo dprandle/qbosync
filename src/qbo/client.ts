@@ -241,6 +241,36 @@ export async function qbo_cdc<T>(entity: string, changed_since: Date): Promise<T
     return out;
 }
 
+export type qbo_changes<T> = {
+    changed: T[]; // created or changed, as they are now
+    deleted_ids: string[];
+};
+
+// Every `entity` created, changed or deleted since `since` (at most 30 days back). A full
+// response is continued from the newest change in it, so an entity can be seen twice - the
+// later copy wins.
+export async function qbo_cdc_all<T extends qbo_entity>(entity: string, since: Date): Promise<qbo_changes<T>> {
+    const by_id = new Map<string, T & { status?: string }>();
+    let from = since;
+    while (true) {
+        const page = await qbo_cdc<T & { status?: string }>(entity, from);
+        let newest = from;
+        for (const e of page) {
+            by_id.set(e.Id, e);
+            const at = new Date(e.MetaData?.LastUpdatedTime ?? 0);
+            if (at > newest) newest = at;
+        }
+        if (page.length < CDC_MAX_OBJECTS) break;
+        if (newest <= from) throw new Error(`QBO returned ${page.length} ${entity} changes at ${from.toISOString()}`);
+        from = newest;
+    }
+    const all = [...by_id.values()];
+    return {
+        changed: all.filter((e) => e.status !== "Deleted"),
+        deleted_ids: all.filter((e) => e.status === "Deleted").map((e) => e.Id),
+    };
+}
+
 // One query page. `where` is raw QBO query syntax (quote strings with q_str).
 export async function qbo_query<T>(entity: string, where = "", start = 1, max = QUERY_PAGE_SIZE): Promise<T[]> {
     const query = `select * from ${entity}${where ? ` where ${where}` : ""} startposition ${start} maxresults ${max}`;

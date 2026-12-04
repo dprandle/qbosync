@@ -20,6 +20,15 @@ export type bill_sync_state = {
     last_synced: Date | null;
 };
 
+export type expense_sync_state = {
+    // Start time of the last import pass that completed. Purchase changes are pulled from
+    // QBO since this.
+    last_synced: Date | null;
+    // QBO_EXPENSE_START_DATE as of that pass. A different one now means purchases the
+    // change feed won't return have come into range, so everything is looked at again.
+    start_date: string;
+};
+
 export type cleanup_state = {
     last_run: Date | null; // wall-clock time the last cleanup pass completed
 };
@@ -49,6 +58,7 @@ export type vendor_failure = {
 export type sync_state = {
     vendors: vendor_sync_state;
     bills: bill_sync_state;
+    expenses: expense_sync_state;
     cleanup: cleanup_state;
     floor_alerts: Record<string, cursor_floor_state>;
 };
@@ -62,6 +72,10 @@ const default_state: sync_state = {
     },
     bills: {
         last_synced: null,
+    },
+    expenses: {
+        last_synced: null,
+        start_date: "",
     },
     cleanup: {
         last_run: null,
@@ -115,6 +129,10 @@ function parse_dates(state: any): sync_state {
         },
         bills: {
             last_synced: opt_date(state.bills?.last_synced),
+        },
+        expenses: {
+            last_synced: opt_date(state.expenses?.last_synced),
+            start_date: state.expenses?.start_date ?? "",
         },
         cleanup: {
             last_run: opt_date(state.cleanup?.last_run),
@@ -172,6 +190,12 @@ export function save_vendor_state(update: Partial<vendor_sync_state>): void {
 export function save_bill_state(update: Partial<bill_sync_state>): void {
     const state = get_sync_state();
     state.bills = { ...state.bills, ...update };
+    write_state(state);
+}
+
+export function save_expense_state(update: Partial<expense_sync_state>): void {
+    const state = get_sync_state();
+    state.expenses = { ...state.expenses, ...update };
     write_state(state);
 }
 

@@ -1,9 +1,10 @@
 import { randomUUID } from "crypto";
 import { type change_info, make_ci_now, make_ci_not_archived } from "../uobj_common";
 
-// Only vendors today, but typed so other QBO entities (bills, payments) can share
-// the collection later the same way qbtsync's map covers users/jobcodes/timesheets.
-export type qbo_object_type = "vendor";
+// Typed so QBO entities can share the collection the same way qbtsync's map covers
+// users/jobcodes/timesheets. "expense" is a QBO purchase imported as Uber payment records
+// (see expenses/import.ts).
+export type qbo_object_type = "vendor" | "expense";
 
 export type qbo_object_map = {
     _id: string;
@@ -13,7 +14,9 @@ export type qbo_object_map = {
     created: change_info;
     schema_version: number;
     qbo_id: string; // QBO entity Id (QBO ids are strings)
-    our_id: string; // subcontractor _id
+    // subcontractor _id for a vendor; for an expense, the _id the first payment record
+    // made from the purchase was given (Uber changes that id if the payment's date is edited)
+    our_id: string;
     type: qbo_object_type;
     // MetaData.LastUpdatedTime from QBO as of our last write. Informational/debugging.
     qbo_modified: Date;

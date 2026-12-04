@@ -1,4 +1,12 @@
-import { qbo_read, qbo_query_all, qbo_query, qbo_cdc, q_str, CDC_MAX_OBJECTS, type qbo_entity } from "../qbo/client";
+import {
+    qbo_read,
+    qbo_query_all,
+    qbo_query,
+    qbo_cdc_all,
+    q_str,
+    type qbo_entity,
+    type qbo_changes,
+} from "../qbo/client";
 
 // The subset of the QBO Bill entity we read or write.
 export type qbo_bill = qbo_entity & {
@@ -81,34 +89,11 @@ export async function fetch_bills_by_ids(ids: string[]): Promise<qbo_bill[]> {
     return out;
 }
 
-export type bill_changes = {
-    changed: qbo_bill[]; // created or changed, as they are now
-    deleted_ids: string[];
-};
+export type bill_changes = qbo_changes<qbo_bill>;
 
-// Every bill created, changed or deleted since `since` (at most 30 days back). A full
-// response is continued from the newest change in it, so a bill can be seen twice - the
-// later copy wins.
-export async function fetch_bill_changes(since: Date): Promise<bill_changes> {
-    const by_id = new Map<string, qbo_bill & { status?: string }>();
-    let from = since;
-    while (true) {
-        const page = await qbo_cdc<qbo_bill & { status?: string }>("Bill", from);
-        let newest = from;
-        for (const b of page) {
-            by_id.set(b.Id, b);
-            const at = new Date(b.MetaData?.LastUpdatedTime ?? 0);
-            if (at > newest) newest = at;
-        }
-        if (page.length < CDC_MAX_OBJECTS) break;
-        if (newest <= from) throw new Error(`QBO returned ${page.length} bill changes at ${from.toISOString()}`);
-        from = newest;
-    }
-    const all = [...by_id.values()];
-    return {
-        changed: all.filter((b) => b.status !== "Deleted"),
-        deleted_ids: all.filter((b) => b.status === "Deleted").map((b) => b.Id),
-    };
+// Every bill created, changed or deleted since `since` (at most 30 days back).
+export function fetch_bill_changes(since: Date): Promise<bill_changes> {
+    return qbo_cdc_all<qbo_bill>("Bill", since);
 }
 
 export function get_bill_log_str(b: qbo_bill): string {
